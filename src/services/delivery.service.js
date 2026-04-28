@@ -1,6 +1,10 @@
 const Delivery = require("../models/Delivery");
 const Driver = require("../models/Driver");
 const { errors } = require("../utils/errors");
+const httpClient = require("../utils/httpClient");
+const { deliveryAssignmentLatencyMs } = require("../middleware/metrics");
+
+const normCity = (s) => (s || "").trim().toLowerCase();
 
 const ACTIVE_STATUSES = ["ASSIGNED", "PICKED_UP", "IN_TRANSIT"];
 const TERMINAL_STATUSES = ["DELIVERED", "FAILED"];
@@ -30,9 +34,28 @@ const pickDriver = async () => {
   return driver;
 };
 
-const assign = async ({ order_id, driver_id }) => {
+const assign = async ({ order_id, driver_id }, correlationId) => {
+  const startNs = process.hrtime.bigint();
   const existing = await Delivery.findOne({ order_id }).lean();
   if (existing) throw errors.conflict("DELIVERY_ALREADY_EXISTS", `Delivery for order ${order_id} already exists`);
+
+  const order = await httpClient.getOrder(order_id, correlationId);
+  if (!order) throw errors.badRequest("ORDER_NOT_FOUND", `Order ${order_id} not found`);
+
+  const restaurant = await httpClient.getRestaurant(order.restaurant_id, correlationId);
+  if (!restaurant) {
+    throw errors.badRequest(
+      "RESTAURANT_NOT_FOUND",
+      `Restaurant ${order.restaurant_id} not found`
+    );
+  }
+
+  if (normCity(order.address_city) !== normCity(restaurant.city)) {
+    throw errors.unprocessable(
+      "CITY_MISMATCH",
+      `Delivery address city '${order.address_city}' does not match restaurant city '${restaurant.city}'`
+    );
+  }
 
   let driver;
   if (driver_id) {
@@ -53,6 +76,10 @@ const assign = async ({ order_id, driver_id }) => {
     status: "ASSIGNED",
     assigned_at: new Date(),
   });
+
+  const elapsedMs = Number(process.hrtime.bigint() - startNs) / 1e6;
+  deliveryAssignmentLatencyMs.observe(elapsedMs);
+
   return doc.toObject();
 };
 

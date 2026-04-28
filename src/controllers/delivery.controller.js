@@ -3,7 +3,7 @@ const { success } = require("../utils/response");
 const { parsePagination } = require("../utils/pagination");
 
 const assign = async (req, res) => {
-  const d = await deliveryService.assign(req.body);
+  const d = await deliveryService.assign(req.body, req.correlationId);
   success(req, res, d, 201);
 };
 

@@ -1,0 +1,303 @@
+openapi: 3.0.3
+
+info:
+  title: Delivery Service API
+  version: "1.0.0"
+  description: Manages drivers and deliveries.
+
+servers:
+  - url: http://localhost:3005
+    description: Local (direct)
+  - url: http://localhost:3000
+    description: Local (via API Gateway)
+
+tags:
+  - name: Health
+  - name: Drivers
+  - name: Deliveries
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Service health check
+      responses:
+        "200": { description: Service is up }
+
+  /v1/drivers:
+    post:
+      tags: [Drivers]
+      summary: Create a driver
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DriverCreate" }
+      responses:
+        "201":
+          description: Created
+          content: { application/json: { schema: { $ref: "#/components/schemas/DriverEnvelope" } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+
+    get:
+      tags: [Drivers]
+      summary: List drivers
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+        - in: query
+          name: is_active
+          schema: { type: boolean }
+        - in: query
+          name: vehicle_type
+          schema: { type: string, enum: [BIKE, SCOOTER] }
+      responses:
+        "200":
+          description: Paginated list
+          content: { application/json: { schema: { $ref: "#/components/schemas/DriverList" } } }
+
+  /v1/drivers/{id}:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: { type: integer }
+    get:
+      tags: [Drivers]
+      summary: Get driver by ID
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: "#/components/schemas/DriverEnvelope" } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [Drivers]
+      summary: Update driver
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DriverUpdate" }
+      responses:
+        "200":
+          description: Updated
+          content: { application/json: { schema: { $ref: "#/components/schemas/DriverEnvelope" } } }
+    delete:
+      tags: [Drivers]
+      summary: Delete driver
+      responses:
+        "200": { description: Deleted }
+
+  /v1/deliveries/assign:
+    post:
+      tags: [Deliveries]
+      summary: Assign a delivery to a driver (auto-picks if driver_id omitted)
+      description: |
+        Creates a delivery for an existing order. Enforces the same-city rule:
+        the order's delivery address city must equal the restaurant's city,
+        otherwise a 422 `CITY_MISMATCH` is returned.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [order_id]
+              properties:
+                order_id: { type: integer, example: 1 }
+                driver_id: { type: integer, nullable: true, example: 1 }
+      responses:
+        "201":
+          description: Assigned
+          content: { application/json: { schema: { $ref: "#/components/schemas/DeliveryEnvelope" } } }
+        "422":
+          description: Unprocessable — same-city rule violated, or no driver available
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              examples:
+                city_mismatch:
+                  value:
+                    code: CITY_MISMATCH
+                    message: Delivery address city 'Mumbai' does not match restaurant city 'Bengaluru'
+                    correlationId: 5e3f...
+
+  /v1/deliveries:
+    get:
+      tags: [Deliveries]
+      summary: List deliveries
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [ASSIGNED, PICKED_UP, IN_TRANSIT, DELIVERED, FAILED]
+        - in: query
+          name: driver_id
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Paginated list
+          content: { application/json: { schema: { $ref: "#/components/schemas/DeliveryList" } } }
+
+  /v1/deliveries/by-order/{orderId}:
+    parameters:
+      - in: path
+        name: orderId
+        required: true
+        schema: { type: integer }
+    get:
+      tags: [Deliveries]
+      summary: Get delivery for a given order
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: "#/components/schemas/DeliveryEnvelope" } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/deliveries/{id}:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: { type: integer }
+    get:
+      tags: [Deliveries]
+      summary: Get delivery by ID
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: "#/components/schemas/DeliveryEnvelope" } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/deliveries/{id}/status:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: { type: integer }
+    patch:
+      tags: [Deliveries]
+      summary: Advance delivery status
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [PICKED_UP, IN_TRANSIT, DELIVERED, FAILED]
+      responses:
+        "200":
+          description: Updated
+          content: { application/json: { schema: { $ref: "#/components/schemas/DeliveryEnvelope" } } }
+
+components:
+  parameters:
+    Page:
+      in: query
+      name: page
+      schema: { type: integer, minimum: 1, default: 1 }
+    Limit:
+      in: query
+      name: limit
+      schema: { type: integer, minimum: 1, maximum: 100, default: 10 }
+
+  schemas:
+    Driver:
+      type: object
+      properties:
+        driver_id: { type: integer }
+        name: { type: string }
+        phone: { type: string }
+        vehicle_type: { type: string, enum: [BIKE, SCOOTER] }
+        is_active: { type: boolean }
+        created_at: { type: string, format: date-time }
+
+    DriverCreate:
+      type: object
+      required: [name, phone, vehicle_type]
+      properties:
+        name: { type: string, maxLength: 100 }
+        phone: { type: string, pattern: "^\\d{10}$" }
+        vehicle_type: { type: string, enum: [BIKE, SCOOTER] }
+        is_active: { type: boolean, default: true }
+
+    DriverUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        name: { type: string, maxLength: 100 }
+        phone: { type: string, pattern: "^\\d{10}$" }
+        vehicle_type: { type: string, enum: [BIKE, SCOOTER] }
+        is_active: { type: boolean }
+
+    DriverEnvelope:
+      type: object
+      properties:
+        data: { $ref: "#/components/schemas/Driver" }
+
+    DriverList:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/Driver" }
+        page: { type: integer }
+        limit: { type: integer }
+        total: { type: integer }
+        totalPages: { type: integer }
+
+    Delivery:
+      type: object
+      properties:
+        delivery_id: { type: integer }
+        order_id: { type: integer }
+        driver_id: { type: integer }
+        driver_name: { type: string }
+        status:
+          type: string
+          enum: [ASSIGNED, PICKED_UP, IN_TRANSIT, DELIVERED, FAILED]
+        assigned_at: { type: string, format: date-time }
+        delivered_at: { type: string, format: date-time, nullable: true }
+
+    DeliveryEnvelope:
+      type: object
+      properties:
+        data: { $ref: "#/components/schemas/Delivery" }
+
+    DeliveryList:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/Delivery" }
+        page: { type: integer }
+        limit: { type: integer }
+        total: { type: integer }
+        totalPages: { type: integer }
+
+    Error:
+      type: object
+      required: [code, message, correlationId]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        correlationId: { type: string, format: uuid }
+
+  responses:
+    ValidationError:
+      description: Validation failed
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
